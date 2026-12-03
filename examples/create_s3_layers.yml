@@ -20,7 +20,8 @@ common_items:
   # Use same Title scheme for all layers
   title_pattern: "Satellite {orbit_title} {area_title} {sensor_title} {product_title}"
   time_interval: 10 minutes
-  # Optional WMS Attribution for the layers.  Can be overridden layer-by-layer.
+  # Optional WMS Attribution for the layers.  Can be overridden layer-by-layer,
+  # but a per-layer "attribution" replaces this whole block, not single items.
   # Items not given keep their current value on Geoserver.  Placeholders in
   # curly braces are replaced with the layer metadata.
   # attribution:

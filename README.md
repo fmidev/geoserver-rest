@@ -84,7 +84,7 @@ If there are any errors, the erroring layers and all the associated files need t
 
 Any existing layers are left as-is, and will not be overwritten. The scripts will also create the workspace if it doesn't exist.
 
-The WMS Attribution of the layers (attribution text and link, and logo URL, content type, width and height) can be set with the `attribution` item, either in `common_items` or per layer. See the example configuration files for details. For `create_layers.py`, the metadata of existing layers is updated, so the attribution can also be changed by re-running the script with an updated configuration.
+The WMS Attribution of the layers (attribution text and link, and logo URL, content type, width and height) can be set with the `attribution` item, either in `common_items` or per layer. A per-layer `attribution` replaces the whole one given in `common_items`, so repeat any common items that should also be used for that layer. See the example configuration files for details. For `create_layers.py`, the metadata of existing layers is updated, so the attribution can also be changed by re-running the script with an updated configuration.
 
 ## Adding new images to existing layers
 

@@ -40,7 +40,8 @@ common_items:
   # cache_age_max: 86400
   # Set projection policy for the layer
   projection_policy: FORCE_DECLARED
-  # Optional WMS Attribution for the layers.  Can be overridden layer-by-layer.
+  # Optional WMS Attribution for the layers.  Can be overridden layer-by-layer,
+  # but a per-layer "attribution" replaces this whole block, not single items.
   # Items not given keep their current value on Geoserver.  Placeholders in
   # curly braces are replaced with the layer metadata.
   # attribution:
@@ -119,8 +120,11 @@ layers:
     keywords:
       - keyword_1
       - keyword_2
-    # WMS Attribution items given here override those in "common_items"
+    # WMS Attribution given here replaces the whole "attribution" block of
+    # "common_items".  Repeat any common items that should also be used for
+    # this layer, as the items not given here are not set for a new layer.
     # attribution:
+    #   title: "{sensor_title} data by EUMETSAT, processed by FMI"
     #   href: https://example.com/
 
   # No metadata will be added, so use an empty dictionary
