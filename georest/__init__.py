@@ -152,11 +152,11 @@ def add_layer_metadata(cat, workspace, layer_name, dimensions, meta, style=None)
         layer = cat.get_layer(f"{workspace}:{layer_name}")
         if layer is None:
             logger.error("Could not get layer '%s:%s', style and attribution not set", workspace, layer_name)
-        else:
-            if style is not None:
-                _set_styles(cat, layer, style)
-            _add_attribution(layer, attribution, meta)
-            cat.save(layer)
+            return False
+        if style is not None:
+            _set_styles(cat, layer, style)
+        _add_attribution(layer, attribution, meta)
+        cat.save(layer)
     logger.info(
         "Metadata written for layer '%s' on workspace '%s'", layer_name, workspace
     )

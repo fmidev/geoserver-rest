@@ -797,11 +797,13 @@ def test_create_s3_layers_attribution_put_fails(requests, caplog):
     assert "Setting attribution for 'workspace:layer' failed with status code 500" in caplog.text
 
 
+@mock.patch("georest.delete_granule")
 @mock.patch("georest.DimensionInfo")
 @mock.patch("georest.connect_to_gs_catalog")
-def test_create_layers_attribution_layer_not_found(connect_to_gs_catalog, DimensionInfo, caplog):
-    """Test that a missing layer is logged and nothing is saved for it."""
+def test_create_layers_attribution_layer_not_found(connect_to_gs_catalog, DimensionInfo, delete_granule, caplog):
+    """Test that a missing layer is logged, nothing is saved for it and the prototype granules are kept."""
     import logging
+    import os
     import tempfile
 
     from georest import create_layers
@@ -813,8 +815,12 @@ def test_create_layers_attribution_layer_not_found(connect_to_gs_catalog, Dimens
     connect_to_gs_catalog.return_value = cat
 
     with tempfile.TemporaryDirectory() as tempdir, caplog.at_level(logging.ERROR):
+        prototype = os.path.join(tempdir, "prototype.tif")
+        open(prototype, "w").close()
+        config["properties"]["files"] = [prototype]
         config["exposed_base_dir"] = tempdir
         create_layers(config)
 
     cat.save.assert_called_once_with(cat.get_resource.return_value)
+    delete_granule.assert_not_called()
     assert "Could not get layer 'workspace:colorized_ir_clouds'" in caplog.text
