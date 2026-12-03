@@ -147,24 +147,36 @@ def add_layer_metadata(cat, workspace, layer_name, dimensions, meta, style=None)
     # Save the added metadata
     cat.save(coverage)
 
-    attribution = meta.get("attribution")
-    if style is not None or attribution:
-        layer = cat.get_layer(f"{workspace}:{layer_name}")
-        if layer is None:
-            logger.error("Could not get layer '%s:%s', style and attribution not set", workspace, layer_name)
-            return False
-        if style is not None:
-            _set_styles(cat, layer, style)
-        _add_attribution(layer, attribution, meta)
-        cat.save(layer)
+    if not _update_layer(cat, workspace, layer_name, style, meta):
+        return False
     logger.info(
         "Metadata written for layer '%s' on workspace '%s'", layer_name, workspace
     )
     return True
 
 
+def _update_layer(cat, workspace, layer_name, style, meta):
+    """Set the styles and attribution of the layer.
+
+    Return False if the layer is needed but can't be found.
+    """
+    attribution = meta.get("attribution")
+    if style is None and not attribution:
+        return True
+    layer = cat.get_layer(f"{workspace}:{layer_name}")
+    if layer is None:
+        logger.error("Could not get layer '%s:%s', style and attribution not set", workspace, layer_name)
+        return False
+    _set_styles(cat, layer, style)
+    _add_attribution(layer, attribution, meta)
+    cat.save(layer)
+    return True
+
+
 def _set_styles(cat, layer, style):
     """Set the default and additional styles for the layer."""
+    if style is None:
+        return
     layer._set_default_style(
         cat.get_style(style["default_style"]["name"], workspace=style["default_style"].get("workspace"))
     )
