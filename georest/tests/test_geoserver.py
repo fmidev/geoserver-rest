@@ -8,7 +8,7 @@
 """Unittests for Geoserver REST methods."""
 
 from copy import deepcopy
-from unittest import mock, TestCase
+from unittest import TestCase, mock
 
 
 @mock.patch("georest.Catalog")
@@ -106,7 +106,10 @@ CREATE_LAYERS_CONFIG = {
 CREATE_LAYERS_WITH_STYLE_CONFIG = deepcopy(CREATE_LAYERS_CONFIG)
 CREATE_LAYERS_WITH_STYLE_CONFIG["style"] = {
     "default_style": {"name": "style", "workspace": "workspace"},
-    "additional_styles": [{"name": "additional_style1", "workspace": "workspace"}, {"name": "additional_style2", "workspace": "workspace"}],
+    "additional_styles": [
+        {"name": "additional_style1", "workspace": "workspace"},
+        {"name": "additional_style2", "workspace": "workspace"},
+    ],
 }
 
 
@@ -398,7 +401,6 @@ def test_add_file_to_mosaic_failed_request(connect_to_gs_catalog):
 @mock.patch("georest.connect_to_gs_catalog")
 def test_add_file_to_mosaic_missing_config(connect_to_gs_catalog):
     """Test that a failed file addition is handled."""
-
     from georest import add_file_to_mosaic
 
     config = deepcopy(ADD_FILE_TO_MOSAIC_FAIL_CONFIG)
@@ -580,3 +582,187 @@ def test_create_s3_layers(requests):
                 'headers': {'Content-type': 'text/xml'},
                 'auth': ('user', 'passwd')}
     assert last_call.kwargs == expected
+
+
+ATTRIBUTION = {
+    "title": "Data by {sensor_title}",
+    "href": "https://example.com/",
+    "logo_url": "https://example.com/logo.png",
+    "logo_type": "image/png",
+    "logo_width": 100,
+    "logo_height": 50,
+}
+EMPTY_CATALOG_ATTRIBUTION = {"title": None, "href": None, "url": None, "type": None, "width": None, "height": None}
+
+
+def _create_layers_with_mock_catalog(connect_to_gs_catalog, config, existing_attribution=None):
+    """Run create_layers() with mocked Geoserver catalog and return the mocked layer."""
+    import tempfile
+
+    from georest import create_layers
+
+    cat = mock.MagicMock()
+    cat.get_resource.return_value = mock.MagicMock()
+    layer = cat.get_layer.return_value
+    layer.attribution = existing_attribution or EMPTY_CATALOG_ATTRIBUTION.copy()
+    connect_to_gs_catalog.return_value = cat
+
+    with tempfile.TemporaryDirectory() as tempdir:
+        config["exposed_base_dir"] = tempdir
+        create_layers(config)
+
+    return cat, layer
+
+
+@mock.patch("georest.DimensionInfo")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_with_attribution(connect_to_gs_catalog, DimensionInfo):
+    """Test creating layers with WMS Attribution."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["layers"][0]["attribution"] = ATTRIBUTION.copy()
+    config["layers"][0]["sensor_title"] = "SEVIRI"
+
+    cat, layer = _create_layers_with_mock_catalog(connect_to_gs_catalog, config)
+
+    cat.get_layer.assert_called_once_with("colorized_ir_clouds")
+    assert layer.attribution == {
+        "title": "Data by SEVIRI",
+        "href": "https://example.com/",
+        "url": "https://example.com/logo.png",
+        "type": "image/png",
+        "width": "100",
+        "height": "50",
+    }
+    cat.save.assert_any_call(layer)
+
+
+@mock.patch("georest.DimensionInfo")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_attribution_partial_update(connect_to_gs_catalog, DimensionInfo):
+    """Test that only the configured attribution items are updated."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["layers"][0]["attribution"] = {"href": "https://new.example.com/"}
+    existing = {"title": "Old title", "href": "https://old.example.com/", "url": None, "type": None,
+                "width": "10", "height": "20"}
+
+    _, layer = _create_layers_with_mock_catalog(connect_to_gs_catalog, config, existing_attribution=existing)
+
+    expected = existing.copy()
+    expected["href"] = "https://new.example.com/"
+    assert layer.attribution == expected
+
+
+@mock.patch("georest.DimensionInfo")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_attribution_from_common_items(connect_to_gs_catalog, DimensionInfo):
+    """Test that the attribution can be given in common items and overridden per layer."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["common_items"] = {"attribution": {"title": "Common title", "href": "https://example.com/"}}
+    config["layers"][0]["attribution"] = {"title": "Layer title"}
+
+    _, layer = _create_layers_with_mock_catalog(connect_to_gs_catalog, config)
+
+    assert layer.attribution["title"] == "Layer title"
+    assert layer.attribution["href"] is None
+
+
+@mock.patch("georest.DimensionInfo")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_without_style_or_attribution(connect_to_gs_catalog, DimensionInfo):
+    """Test that the layer is not touched when there is no style or attribution."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+
+    cat, _ = _create_layers_with_mock_catalog(connect_to_gs_catalog, config)
+
+    cat.get_layer.assert_not_called()
+
+
+def test_get_layer_attribution():
+    """Test getting the existing attribution from a Catalog layer."""
+    import xml.etree.ElementTree as ET
+
+    from georest import _get_layer_attribution
+
+    layer = mock.MagicMock()
+    type(layer).attribution = mock.PropertyMock(side_effect=AttributeError("no attribution"))
+    assert _get_layer_attribution(layer) == {}
+
+    layer = mock.MagicMock()
+    elem = ET.Element("title")
+    elem.text = "Title"
+    layer.attribution = {"title": elem, "href": None}
+    assert _get_layer_attribution(layer) == {"title": "Title", "href": None}
+
+
+def test_merge_attribution(caplog):
+    """Test merging configured attribution with existing values."""
+    import logging
+
+    from georest import ATTRIBUTION_REST_KEYS, _merge_attribution
+
+    attribution = {"title": "{sensor_title} data", "logo_width": 100, "foo": "bar"}
+    existing = {"href": "https://example.com/", "logoWidth": 10}
+    with caplog.at_level(logging.WARNING):
+        res = _merge_attribution(attribution, {"sensor_title": "SEVIRI"}, existing, ATTRIBUTION_REST_KEYS)
+
+    assert res == {"title": "SEVIRI data", "href": "https://example.com/", "logoURL": None, "logoType": None,
+                   "logoWidth": "100", "logoHeight": None}
+    assert "Unknown attribution item 'foo' ignored" in caplog.text
+
+
+@mock.patch("georest.requests")
+def test_create_s3_layers_with_attribution(requests):
+    """Test creating layers from S3 data with WMS Attribution."""
+    from georest import create_s3_layers
+
+    config = {
+        "host": "http://host/",
+        "user": "user",
+        "passwd": "passwd",
+        "workspace": "workspace",
+        "common_items": {
+            "layer_pattern": "layer_pattern",
+            "title_pattern": "title_pattern",
+            "attribution": {"title": "{product_title} by FMI", "logo_width": 100},
+        },
+        "coverage_template": "coverage_template",
+        "properties": {"property1": {"prop1": "prop1"}},
+        "layers": [
+            {
+                "product_name": "product_name",
+                "product_title": "Product",
+                "image_url": "https://bucket.host/image.tif",
+                "abstract": "abstract",
+            }
+        ]
+    }
+    requests.get.return_value.status_code = requests.codes.ok
+    requests.get.return_value.json.return_value = {
+        "layer": {"attribution": {"href": "https://example.com/", "logoWidth": 10}}}
+
+    create_s3_layers(config)
+
+    url = 'http://host/workspaces/workspace/layers/layer_pattern'
+    requests.get.assert_called_once_with(url + ".json", auth=('user', 'passwd'))
+    requests.put.assert_called_with(
+        url,
+        json={"layer": {"attribution": {"title": "Product by FMI", "href": "https://example.com/",
+                                        "logoWidth": "100"}}},
+        headers={'Content-type': 'application/json'},
+        auth=('user', 'passwd'))
+
+
+@mock.patch("georest.requests")
+def test_create_s3_layers_attribution_layer_not_found(requests):
+    """Test that the S3 attribution is set even when the existing layer info can't be read."""
+    from georest import _configure_layer_attribution
+
+    config = {"user": "user", "passwd": "passwd"}
+    meta = {"host": "http://host/", "workspace": "workspace", "layer_name": "layer",
+            "attribution": {"title": "Title"}}
+    requests.get.return_value.status_code = 404
+
+    _configure_layer_attribution(config, meta)
+
+    requests.put.assert_called_once()
+    assert requests.put.call_args.kwargs["json"] == {"layer": {"attribution": {"title": "Title"}}}
