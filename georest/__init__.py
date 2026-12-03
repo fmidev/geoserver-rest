@@ -149,11 +149,14 @@ def add_layer_metadata(cat, workspace, layer_name, dimensions, meta, style=None)
 
     attribution = meta.get("attribution")
     if style is not None or attribution:
-        layer = cat.get_layer(layer_name)
-        if style is not None:
-            _set_styles(cat, layer, style)
-        _add_attribution(layer, attribution, meta)
-        cat.save(layer)
+        layer = cat.get_layer(f"{workspace}:{layer_name}")
+        if layer is None:
+            logger.error("Could not get layer '%s:%s', style and attribution not set", workspace, layer_name)
+        else:
+            if style is not None:
+                _set_styles(cat, layer, style)
+            _add_attribution(layer, attribution, meta)
+            cat.save(layer)
     logger.info(
         "Metadata written for layer '%s' on workspace '%s'", layer_name, workspace
     )
@@ -348,10 +351,13 @@ def _configure_layer_attribution(config, meta):
     url = trollsift.compose(S3_LAYER_URL, meta)
     auth = (config['user'], config['passwd'])
 
-    existing = {}
     req = requests.get(url + ".json", auth=auth)
-    if req.status_code == requests.codes.ok:
-        existing = req.json().get("layer", {}).get("attribution", {})
+    if req.status_code != requests.codes.ok:
+        # Without the current values the update would erase the items that are not configured
+        logger.error(f"Could not read layer '{meta['workspace']}:{meta['layer_name']}', status code "
+                     f"{req.status_code}. Attribution not set.")
+        return
+    existing = req.json().get("layer", {}).get("attribution", {})
 
     merged = _merge_attribution(attribution, meta, existing, ATTRIBUTION_REST_KEYS)
     merged = {key: val for key, val in merged.items() if val is not None}

@@ -624,7 +624,7 @@ def test_create_layers_with_attribution(connect_to_gs_catalog, DimensionInfo):
 
     cat, layer = _create_layers_with_mock_catalog(connect_to_gs_catalog, config)
 
-    cat.get_layer.assert_called_once_with("colorized_ir_clouds")
+    cat.get_layer.assert_called_once_with("workspace:colorized_ir_clouds")
     assert layer.attribution == {
         "title": "Data by SEVIRI",
         "href": "https://example.com/",
@@ -711,8 +711,10 @@ def test_merge_attribution(caplog):
 
 
 @mock.patch("georest.requests")
-def test_create_s3_layers_with_attribution(requests):
+def test_create_s3_layers_with_attribution(requests, caplog):
     """Test creating layers from S3 data with WMS Attribution."""
+    import logging
+
     from georest import create_s3_layers
 
     config = {
@@ -739,8 +741,10 @@ def test_create_s3_layers_with_attribution(requests):
     requests.get.return_value.status_code = requests.codes.ok
     requests.get.return_value.json.return_value = {
         "layer": {"attribution": {"href": "https://example.com/", "logoWidth": 10}}}
+    requests.put.return_value.status_code = requests.codes.ok
 
-    create_s3_layers(config)
+    with caplog.at_level(logging.INFO):
+        create_s3_layers(config)
 
     url = 'http://host/workspaces/workspace/layers/layer_pattern'
     requests.get.assert_called_once_with(url + ".json", auth=('user', 'passwd'))
@@ -750,19 +754,67 @@ def test_create_s3_layers_with_attribution(requests):
                                         "logoWidth": "100"}}},
         headers={'Content-type': 'application/json'},
         auth=('user', 'passwd'))
+    assert "Attribution set for layer 'workspace:layer_pattern'" in caplog.text
 
 
 @mock.patch("georest.requests")
-def test_create_s3_layers_attribution_layer_not_found(requests):
-    """Test that the S3 attribution is set even when the existing layer info can't be read."""
+def test_create_s3_layers_attribution_layer_not_found(requests, caplog):
+    """Test that the S3 attribution is not set when the existing layer info can't be read."""
+    import logging
+
     from georest import _configure_layer_attribution
 
     config = {"user": "user", "passwd": "passwd"}
     meta = {"host": "http://host/", "workspace": "workspace", "layer_name": "layer",
             "attribution": {"title": "Title"}}
-    requests.get.return_value.status_code = 404
+    requests.get.return_value.status_code = 503
 
-    _configure_layer_attribution(config, meta)
+    with caplog.at_level(logging.ERROR):
+        _configure_layer_attribution(config, meta)
 
-    requests.put.assert_called_once()
+    requests.put.assert_not_called()
+    assert "Could not read layer 'workspace:layer', status code 503" in caplog.text
+
+
+@mock.patch("georest.requests")
+def test_create_s3_layers_attribution_put_fails(requests, caplog):
+    """Test that a failed S3 attribution update is logged."""
+    import logging
+
+    from georest import _configure_layer_attribution
+
+    config = {"user": "user", "passwd": "passwd"}
+    meta = {"host": "http://host/", "workspace": "workspace", "layer_name": "layer",
+            "attribution": {"title": "Title"}}
+    requests.get.return_value.status_code = requests.codes.ok
+    requests.get.return_value.json.return_value = {"layer": {}}
+    requests.put.return_value.status_code = 500
+
+    with caplog.at_level(logging.ERROR):
+        _configure_layer_attribution(config, meta)
+
     assert requests.put.call_args.kwargs["json"] == {"layer": {"attribution": {"title": "Title"}}}
+    assert "Setting attribution for 'workspace:layer' failed with status code 500" in caplog.text
+
+
+@mock.patch("georest.DimensionInfo")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_attribution_layer_not_found(connect_to_gs_catalog, DimensionInfo, caplog):
+    """Test that a missing layer is logged and nothing is saved for it."""
+    import logging
+    import tempfile
+
+    from georest import create_layers
+
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["layers"][0]["attribution"] = {"title": "Title"}
+    cat = mock.MagicMock()
+    cat.get_layer.return_value = None
+    connect_to_gs_catalog.return_value = cat
+
+    with tempfile.TemporaryDirectory() as tempdir, caplog.at_level(logging.ERROR):
+        config["exposed_base_dir"] = tempdir
+        create_layers(config)
+
+    cat.save.assert_called_once_with(cat.get_resource.return_value)
+    assert "Could not get layer 'workspace:colorized_ir_clouds'" in caplog.text
