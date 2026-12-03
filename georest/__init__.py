@@ -27,6 +27,26 @@ LAYER_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%f%z"
 S3_PROPERTY_URL = "{host}workspaces/{workspace}/coveragestores/{layer_name}/file.imagemosaic?configure=none"
 S3_GRANULE_URL = "{host}workspaces/{workspace}/coveragestores/{layer_name}/remote.imagemosaic"
 S3_COVERAGE_URL = "{host}workspaces/{workspace}/coveragestores/{layer_name}/coverages"
+S3_LAYER_URL = "{host}workspaces/{workspace}/layers/{layer_name}"
+
+# Mapping of WMS Attribution config keys to the keys used by geoserver-restconfig Layer objects
+ATTRIBUTION_CATALOG_KEYS = {
+    "title": "title",
+    "href": "href",
+    "logo_url": "url",
+    "logo_type": "type",
+    "logo_width": "width",
+    "logo_height": "height",
+}
+# Mapping of WMS Attribution config keys to the keys used by the GeoServer REST API
+ATTRIBUTION_REST_KEYS = {
+    "title": "title",
+    "href": "href",
+    "logo_url": "logoURL",
+    "logo_type": "logoType",
+    "logo_width": "logoWidth",
+    "logo_height": "logoHeight",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -127,26 +147,83 @@ def add_layer_metadata(cat, workspace, layer_name, dimensions, meta, style=None)
     # Save the added metadata
     cat.save(coverage)
 
-    if style is not None:
-        # Add default style for layer
-        layer = cat.get_layer(layer_name)
-
-        layer._set_default_style(
-            cat.get_style(style["default_style"]["name"], workspace=style["default_style"].get("workspace"))
-        )
-
-        # Set additional styles
-        if style.get("additional_styles"):
-            gs_styles = []
-            for style_ in style["additional_styles"]:
-                gs_styles.append(cat.get_style(style_["name"], workspace=style_.get("workspace")))
-            layer._set_alternate_styles(gs_styles)
-
-        cat.save(layer)
+    if not _update_layer(cat, workspace, layer_name, style, meta):
+        return False
     logger.info(
         "Metadata written for layer '%s' on workspace '%s'", layer_name, workspace
     )
     return True
+
+
+def _update_layer(cat, workspace, layer_name, style, meta):
+    """Set the styles and attribution of the layer.
+
+    Return False if the layer is needed but can't be found.
+    """
+    attribution = meta.get("attribution")
+    if style is None and not attribution:
+        return True
+    layer = cat.get_layer(f"{workspace}:{layer_name}")
+    if layer is None:
+        logger.error("Could not get layer '%s:%s', style and attribution not set", workspace, layer_name)
+        return False
+    _set_styles(cat, layer, style)
+    _add_attribution(layer, attribution, meta)
+    cat.save(layer)
+    return True
+
+
+def _set_styles(cat, layer, style):
+    """Set the default and additional styles for the layer."""
+    if style is None:
+        return
+    layer._set_default_style(
+        cat.get_style(style["default_style"]["name"], workspace=style["default_style"].get("workspace"))
+    )
+
+    if style.get("additional_styles"):
+        gs_styles = []
+        for style_ in style["additional_styles"]:
+            gs_styles.append(cat.get_style(style_["name"], workspace=style_.get("workspace")))
+        layer._set_alternate_styles(gs_styles)
+
+
+def _merge_attribution(attribution, meta, existing, key_map):
+    """Merge configured WMS Attribution items with the existing ones.
+
+    *attribution* is the configured dictionary using the config keys (see *ATTRIBUTION_CATALOG_KEYS*),
+    *existing* the current attribution using the target keys given by *key_map*. String values are
+    composed with *meta* to fill in placeholders. The result uses the keys of *key_map*.
+    """
+    merged = {key: existing.get(key) for key in key_map.values()}
+    for key, value in attribution.items():
+        if key not in key_map:
+            logger.warning("Unknown attribution item '%s' ignored", key)
+            continue
+        if value is not None:
+            value = trollsift.compose(str(value), meta)
+        merged[key_map[key]] = value
+
+    return merged
+
+
+def _get_layer_attribution(layer):
+    """Get the current attribution of a Catalog layer as a dictionary of strings."""
+    try:
+        attribution = layer.attribution
+    except AttributeError:
+        # The layer has no attribution set
+        return {}
+    # geoserver-restconfig may return XML elements instead of their text content
+    return {key: getattr(val, "text", val) for key, val in attribution.items()}
+
+
+def _add_attribution(layer, attribution, meta):
+    """Add WMS Attribution to a Catalog layer."""
+    if not attribution:
+        return
+    existing = _get_layer_attribution(layer)
+    layer.attribution = _merge_attribution(attribution, meta, existing, ATTRIBUTION_CATALOG_KEYS)
 
 
 def _get_and_clean_attribute(attribute):
@@ -246,6 +323,7 @@ def _create_s3_layers(config, property_file, meta):
     _send_properties(config, property_file, meta)
     add_s3_granule(config, meta)
     _configure_coverage(config, meta)
+    _configure_layer_attribution(config, meta)
 
 
 def _send_properties(config, property_file, meta):
@@ -275,6 +353,33 @@ def _configure_coverage(config, meta):
     headers = {'Content-type': 'text/xml'}
     auth = (config['user'], config['passwd'])
     _ = requests.post(url, data=coverage_xml, headers=headers, auth=auth)
+
+
+def _configure_layer_attribution(config, meta):
+    """Set WMS Attribution for a layer using the REST API directly."""
+    attribution = meta.get("attribution")
+    if not attribution:
+        return
+    url = trollsift.compose(S3_LAYER_URL, meta)
+    auth = (config['user'], config['passwd'])
+
+    req = requests.get(url + ".json", auth=auth)
+    if req.status_code != requests.codes.ok:
+        # Without the current values the update would erase the items that are not configured
+        logger.error(f"Could not read layer '{meta['workspace']}:{meta['layer_name']}', status code "
+                     f"{req.status_code}. Attribution not set.")
+        return
+    existing = req.json().get("layer", {}).get("attribution", {})
+
+    merged = _merge_attribution(attribution, meta, existing, ATTRIBUTION_REST_KEYS)
+    merged = {key: val for key, val in merged.items() if val is not None}
+    req = requests.put(url, json={"layer": {"attribution": merged}},
+                       headers={'Content-type': 'application/json'}, auth=auth)
+    if req.status_code == requests.codes.ok:
+        logger.info(f"Attribution set for layer '{meta['workspace']}:{meta['layer_name']}'")
+    else:
+        logger.error(f"Setting attribution for '{meta['workspace']}:{meta['layer_name']}' "
+                     f"failed with status code {req.status_code}")
 
 
 def _create_coverage_xml(config, meta):

@@ -20,6 +20,20 @@ common_items:
   # Use same Title scheme for all layers
   title_pattern: "Satellite {orbit_title} {area_title} {sensor_title} {product_title}"
   time_interval: 10 minutes
+  # Optional WMS Attribution for the layers.  Can be overridden layer-by-layer,
+  # but a per-layer "attribution" replaces this whole block, not single items.
+  # Items not given keep their current value on Geoserver.  Placeholders in
+  # curly braces are replaced with the layer metadata.
+  # attribution:
+  #   # Attribution Text, human-readable text describing the data provider
+  #   title: "{sensor_title} data by EUMETSAT, processed by FMI"
+  #   # Attribution Link, URL to the data provider's website
+  #   href: https://www.fmi.fi/
+  #   # Logo URL and the logo content type, width and height
+  #   logo_url: https://www.fmi.fi/logo.png
+  #   logo_type: image/png
+  #   logo_width: 100
+  #   logo_height: 50
 
 # Property files to be sent.
 properties:
