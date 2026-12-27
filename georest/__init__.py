@@ -68,12 +68,12 @@ def create_workspace(workspace, cat):
         logger.info("Created workspace '%s'", workspace)
 
 
-def create_layers(config):
-    """Create all configured layers."""
+def create_layers(config, *, update_existing_layers=True):
+    """Create configured layers, optionally skipping stores that already exist."""
     property_file = utils.create_property_files(config)
     try:
         cat = connect_to_gs_catalog(config)
-        _create_layers(config, cat, property_file)
+        _create_layers(config, cat, property_file, update_existing_layers)
     finally:
         utils.delete_temp(property_file)
 
@@ -90,7 +90,7 @@ def _collect_layer_metadata(config, layer_config):
     return meta
 
 
-def _create_layers(config, cat, property_file):
+def _create_layers(config, cat, property_file, update_existing_layers):
     """Create all configured layers."""
     workspace = config["workspace"]
     dimensions = config["dimensions"]
@@ -109,13 +109,18 @@ def _create_layers(config, cat, property_file):
             logger.error("Config items: %s", str(meta))
             continue
 
+        store_exists = cat.get_store(layer_name, workspace=workspace) is not None
+        if store_exists and not update_existing_layers:
+            logger.info("Skipping existing layer '%s' in workspace '%s'", layer_name, workspace)
+            continue
+
         # Write WKT to .prj for all existing files before creating the
         #   layer.  This is optional, and can help with files without
         #   embedded projection metadata, or the embedded metadata is in a format
         #   Geoserver doesn't understand.
         utils.write_wkt_for_files(config, layer_directories[layer_name])
 
-        if _create_layer(cat, workspace, layer_name, property_file):
+        if store_exists or _create_layer(cat, workspace, layer_name, property_file):
             if not add_layer_metadata(cat, workspace, layer_name, dimensions, meta, style=config.get("style")):
                 continue
             # Delete the empty image from database (does not remove the file)
@@ -245,14 +250,13 @@ def _get_and_clean_attribute(attribute):
 
 def _create_layer(cat, workspace, layer_name, property_file):
     """Create a layer."""
-    if cat.get_store(layer_name, workspace=workspace) is None:
-        try:
-            create_layer(cat, workspace, layer_name, property_file)
-        except FailedRequestError as err:
-            logger.error("Failed to create layer '%s' to workspace '%s'",
-                         layer_name, workspace)
-            logger.error(err)
-            return False
+    try:
+        create_layer(cat, workspace, layer_name, property_file)
+    except FailedRequestError as err:
+        logger.error("Failed to create layer '%s' to workspace '%s'",
+                     layer_name, workspace)
+        logger.error(err)
+        return False
     return True
 
 

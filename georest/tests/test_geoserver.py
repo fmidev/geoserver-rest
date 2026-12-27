@@ -113,6 +113,57 @@ CREATE_LAYERS_WITH_STYLE_CONFIG["style"] = {
 }
 
 
+def _run_create_layers_cli(config, tmp_path, *options):
+    import yaml
+
+    from georest.layers_create import run
+
+    config["exposed_base_dir"] = str(tmp_path)
+    config_file = tmp_path / "layers.yaml"
+    config_file.write_text(yaml.safe_dump(config))
+    with mock.patch("sys.argv", ["create_layers.py", *options, str(config_file)]):
+        run()
+
+
+@mock.patch("georest.utils.write_wkt_for_files")
+@mock.patch("georest.delete_granule")
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_cli_skips_existing_layers(connect_to_gs_catalog, delete_granule, write_wkt, tmp_path):
+    """Only create, configure and clean up the new layer in a mixed batch."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["layers"].append({"name": "new"})
+    prototype = tmp_path / "prototype.tif"
+    prototype.touch()
+    config["properties"]["files"] = [str(prototype)]
+    cat = connect_to_gs_catalog.return_value
+    cat.get_store.side_effect = [mock.sentinel.existing, None]
+
+    _run_create_layers_cli(config, tmp_path)
+
+    write_wkt.assert_called_once_with(mock.ANY, str(tmp_path / "new"))
+    cat.create_imagemosaic.assert_called_once_with("new", mock.ANY, workspace="workspace")
+    cat.get_resource.assert_called_once_with(workspace="workspace", store="new")
+    cat.save.assert_called_once_with(cat.get_resource.return_value)
+    delete_granule.assert_called_once_with(cat, "workspace", "new", str(prototype))
+
+
+@mock.patch("georest.connect_to_gs_catalog")
+def test_create_layers_cli_updates_existing_layers_on_request(connect_to_gs_catalog, tmp_path):
+    """Allow an explicit metadata update without recreating the store."""
+    config = deepcopy(CREATE_LAYERS_CONFIG)
+    config["layers"][0]["attribution"] = {"title": "Updated title"}
+    cat = connect_to_gs_catalog.return_value
+    layer = cat.get_layer.return_value
+    layer.attribution = {"href": "https://example.com/"}
+
+    _run_create_layers_cli(config, tmp_path, "--update-existing-layers")
+
+    cat.create_imagemosaic.assert_not_called()
+    assert layer.attribution["title"] == "Updated title"
+    assert layer.attribution["href"] == "https://example.com/"
+    cat.save.assert_any_call(layer)
+
+
 @mock.patch("georest.DimensionInfo")
 @mock.patch("georest.connect_to_gs_catalog")
 def test_create_layers(connect_to_gs_catalog, DimensionInfo):

@@ -82,9 +82,13 @@ or for S3 case
 
 If there are any errors, the erroring layers and all the associated files need to be deleted from Geoserver before attempting again with a fixed configuration file. The layers can be removed via the web UI, but the remaining files need to be cleaned via commandline filesystem access. Possibly also the linked database need to be cleaned.
 
-Any existing layers are left as-is, and will not be overwritten. The scripts will also create the workspace if it doesn't exist.
+The scripts create the workspace if it doesn't exist. By default, `create_layers.py` skips layers whose stores already exist. Use `--update-existing-layers` to refresh their metadata, including styles and attribution.
 
-The WMS Attribution of the layers (attribution text and link, and logo URL, content type, width and height) can be set with the `attribution` item, either in `common_items` or per layer. A per-layer `attribution` replaces the whole one given in `common_items`, so repeat any common items that should also be used for that layer. See the example configuration files for details. For `create_layers.py`, the metadata of existing layers is updated, so the attribution can also be changed by re-running the script with an updated configuration.
+    create_layers.py --update-existing-layers /path/to/create_layers.yaml
+
+The option retains the previous handling of projection files and prototype granules for existing layers. The Python function `create_layers(config)` continues to update existing layers by default. Pass `update_existing_layers=False` to skip them.
+
+The WMS Attribution of the layers (attribution text and link, and logo URL, content type, width and height) can be set with the `attribution` item, either in `common_items` or per layer. A per-layer `attribution` replaces the whole one given in `common_items`, so repeat any common items that should also be used for that layer. See the example configuration files for details.
 
 ## Adding new images to existing layers
 
